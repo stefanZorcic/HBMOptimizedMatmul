@@ -37,7 +37,7 @@ blockquote{margin:28px 0;padding:4px 20px;border-left:3px solid var(--accent);co
 <header class="hero"><div class="eyebrow">Kernel optimization · H100 PCIe</div>
 <h1>Beating cuBLASLt on H100: Why Continuous HBM Reads Are Actually Slow</h1>
 <p class="dek">What it takes to feed a memory-bound matmul, from HBM2E cells to warp load order.</p>
-<p><strong>TL;DR:</strong> In a memory-bound matmul, speed comes from how you feed the GPU. By understanding how HBM serves requests (pseudo-channels, banks, row buffers and address hashing), and using that to choose a load order alongside solid tiling and pipelining, our CUDA kernel beat cuBLASLt by 5.4% (10.5 µs vs 11.104 µs, cold L2) on an H100 PCIe, without hardware counters.</p>
+<p><strong>TL;DR:</strong> In a memory-bound matmul, speed comes from how you feed the GPU. By understanding how HBM serves requests (pseudo-channels, banks, row buffers and address hashing), and using that to choose a load order alongside solid tiling and pipelining, our CUDA kernel beat cuBLASLt by 5.4% (10.5 µs vs 11.1 µs, cold L2) on an H100 PCIe, without hardware counters.</p>
 <div class="meta"><span class="pill">CUDA</span><span class="pill">H100</span><span class="pill">Performance</span><span>Stefan Zorcic</span></div></header>
 <p>cuBLASLt is a great library. On a popular accelerator like the H100, running a workload as important as matmul (where most of an LLM’s compute goes), there isn’t much fruit left to pick. So a 5% improvement is pretty good.</p>
 <p>In this post we’ll walk through how to get it on an H100 PCIe, without access to Nsight Compute (<code>ncu</code>) or its hardware counters. (Sidenote: Beating cuBLAS is really an excuse to understand how memory moves through a GPU.)</p>
@@ -426,7 +426,7 @@ __global__ void __launch_bounds__(1024) matmul_v14_row_xor_7(
 <tbody>
 <tr>
 <td>cuBLASLt, best heuristic in our sweep</td>
-<td>11.104 µs</td>
+<td>11.1 µs</td>
 </tr>
 <tr>
 <td>Custom kernel, reordered HBM reads</td>
