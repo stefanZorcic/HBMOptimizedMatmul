@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Beating cuBLASLt on H100</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css">
+<style>
+:root{--bg:#f6f7f9;--paper:#fff;--text:#17212b;--muted:#617080;--accent:#7c3aed;--line:#e4e8ee;--code:#101820;--codeText:#dce8f2}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1117;--paper:#121a22;--text:#e9eff5;--muted:#a1b0bf;--accent:#b69cff;--line:#263441;--code:#070b10;--codeText:#e0eaf2}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:17px/1.75 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.topbar{border-bottom:1px solid var(--line);padding:18px max(24px,calc((100vw - 1120px)/2));font-size:13px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.layout{max-width:1180px;margin:0 auto;padding:56px 24px;display:grid;grid-template-columns:230px minmax(0,760px);gap:64px;align-items:start}
+.toc{position:sticky;top:24px;font-size:14px;line-height:1.5}.toc strong{display:block;margin-bottom:12px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}.toc a{display:block;color:var(--muted);text-decoration:none;padding:7px 0 7px 12px;border-left:2px solid transparent}.toc a:hover{color:var(--accent);border-color:var(--accent)}
+article{min-width:0;background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:clamp(24px,5vw,64px);box-shadow:0 16px 50px rgba(20,35,50,.05)}
+.hero{margin-bottom:48px}.eyebrow{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:700}h1{font-size:clamp(34px,5vw,54px);line-height:1.12;letter-spacing:-.04em;margin:14px 0 22px}.dek{font-size:20px;line-height:1.55;color:var(--muted)}.meta{margin-top:26px;font-size:13px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap}.pill{border:1px solid var(--line);border-radius:99px;padding:4px 10px}
+h2{font-size:30px;line-height:1.25;letter-spacing:-.025em;margin:64px 0 22px;padding-top:24px;border-top:1px solid var(--line)}h3{font-size:22px;line-height:1.35;margin:36px 0 16px}p{margin:0 0 18px}li{margin:8px 0}a{color:var(--accent)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}
+pre{overflow:auto;background:var(--code);color:var(--codeText);border-radius:12px;padding:20px;margin:22px 0;font-size:14px;line-height:1.6}pre code{font-size:1em;overflow-wrap:normal}
+.figure-placeholder{margin:28px 0;padding:24px;border:1px dashed #9ba8b5;border-radius:14px;background:color-mix(in srgb,var(--bg) 65%,var(--paper));color:var(--muted);font-size:14px}.figure-label{display:inline-block;font-size:10px;letter-spacing:.12em;font-weight:800;color:var(--accent);margin-bottom:8px}.figure-placeholder p{margin:0}
+.article-figure{margin:36px 0}.article-figure img{display:block;width:100%;height:auto;border-radius:12px}.article-figure figcaption{text-align:center;color:var(--muted);font-size:14px;margin-top:12px}
+.table-wrap{overflow-x:auto;margin:24px 0}table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:12px 14px;text-align:right;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}thead th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.07em}td{font-variant-numeric:tabular-nums}
+blockquote{margin:28px 0;padding:4px 20px;border-left:3px solid var(--accent);color:var(--muted)}
+@media(max-width:900px){.layout{grid-template-columns:1fr;padding:24px 14px}.toc{display:none}article{padding:24px;border-radius:14px}h2{margin-top:44px}}
+.full-source summary{cursor:pointer;color:var(--accent);font-weight:600}.math-display{overflow-x:auto;overflow-y:hidden}
+.code-container{margin:20px 0;border-radius:10px;overflow:hidden;background:#1e1e2e;border:1px solid #383849}.code-header{display:flex;justify-content:space-between;align-items:center;padding:11px 16px;background:#28283a;color:#b8b8ca;font-size:12px}.code-header button{background:#3a3a50;border:0;color:#fff;padding:6px 12px;border-radius:5px;cursor:pointer}.code-container pre{margin:0!important;padding:20px!important;font-size:13px;border-radius:0}
+</style>
+<script>MathJax={tex:{displayMath:[['$$','$$'],['\\[','\\]']]}};</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js" async></script>
+</head>
+<body>
+<div class="topbar">Engineering notes · AI systems &amp; kernels</div>
+<div class="layout">
+<nav class="toc" aria-label="Table of contents"><strong>On this page</strong><a href="#s1">Picking a problem where memory is everything</a><a href="#s2">It fits the chip exactly</a><a href="#s3">How HBM2E actually works</a><a href="#s4">How a read happens</a><a href="#s5">Where bandwidth gets lost</a><a href="#s6">How the GPU fights back, and where you can do better</a><a href="#s7">Diving into the Kernel</a><a href="#s8">Placement, order and what I couldn’t see</a><a href="#s9">Results</a><a href="#s10">What I’d take away</a></nav>
+<article>
+<header class="hero"><div class="eyebrow">Kernel optimization · H100 PCIe</div>
+<h1>Beating cuBLASLt on H100: Why Continuous HBM Reads Are Actually Slow</h1>
+<p class="dek">What it takes to feed a memory-bound matmul, from HBM2E cells to warp load order.</p>
+<p><strong>TL;DR:</strong> In a memory-bound matmul, speed comes from how you feed the GPU. By understanding how HBM serves requests (pseudo-channels, banks, row buffers and address hashing), and using that to choose a load order alongside solid tiling and pipelining, our CUDA kernel beat cuBLASLt by 5.4% (10.5 µs vs 11.104 µs, cold L2) on an H100 PCIe, without hardware counters.</p>
+<div class="meta"><span class="pill">CUDA</span><span class="pill">H100</span><span class="pill">Performance</span><span>Stefan Zorcic</span></div></header>
+<p>cuBLASLt is a great library. On a popular accelerator like the H100, running a workload as important as matmul (where most of an LLM’s compute goes), there isn’t much fruit left to pick. So a 5% improvement is pretty good.</p>
+<p>In this post we’ll walk through how to get it on an H100 PCIe, without access to Nsight Compute (<code>ncu</code>) or its hardware counters. (Sidenote: Beating cuBLAS is really an excuse to understand how memory moves through a GPU.)</p>
+<h2 id="s1">Picking a problem where memory is everything</h2>
+<p>We want a plausible matmul where the arithmetic is cheap and the data movement is expensive. A small batch against a wide weight matrix, as you might see in LLM inference, does the job. We’ll use FP16 <code>[16, 1024] @ [1024, 7296]</code>, with FP32 output.</p>
+<p>Here is the roofline, using the H100 PCIe’s roughly 756 TFLOPS of dense FP16 and 2 TB/s of memory bandwidth:</p>
+<div class="math-display">
+$$\text{time} \geq \max(\text{compute cost},\ \text{memory cost})$$
+$$\text{compute} = \frac{2 \times 16 \times 1024 \times 7296\ \text{FLOP}}{756\ \text{TFLOP/s}} \approx 0.32\ \mu\text{s}$$
+$$\begin{aligned}
+\text{read} &= \frac{\overbrace{2 \times 1024 \times 7296}^{B} + \overbrace{2 \times 16 \times 1024}^{A}}{2\ \text{TB/s}} \approx 7.5\ \mu\text{s} \\[6pt]
+\text{write} &= \frac{\overbrace{4 \times 16 \times 7296}^{C}}{2\ \text{TB/s}} \approx 0.23\ \mu\text{s}
+\end{aligned}$$
+</div>
+<p>Reading the inputs takes over 20 times as long as the math. If we want to go faster, the Tensor Cores aren’t where to look.</p>
+<!--  <figure class="article-figure"><img src="assets/visual1.png" alt="..."></figure> -->
+<!-- <div class="figure-placeholder" id="visual1"><span class="figure-label">FIGURE 1</span><p>Roofline timeline, with compute and memory drawn to scale.</p></div> -->
+<h2 id="s2">It fits the chip exactly</h2>
+<p>The H100 PCIe has 114 SMs. If we split the 7296 output columns into tiles of 64, we get 7296 / 64 = 114 CTAs, one per SM.</p>
+<p>That means no wave quantization: there’s no half-empty second wave, and every SM gets the same amount of work.</p>
+<p>We store <code>B</code> transposed, as <code>[7296, 1024]</code>. Each CTA reads all of <code>A</code> and its own contiguous 128 KiB block of <code>B</code>, and the 114 blocks sit back to back. It looks like the friendliest possible read pattern, but with every SM requesting at once, HBM doesn’t see a neat front-to-back stream.</p>
+<!--  <figure class="article-figure"><img src="assets/visual2.png" alt="..."></figure> -->
+<!-- <div class="figure-placeholder" id="visual2"><span class="figure-label">FIGURE 2</span><p>Tiling map. <code>B</code> cut into 114 blocks, each mapped to one SM.</p></div> -->
+<figure class="article-figure"><img src="assets/visual2.png" alt="Tiling map. B cut into 114 blocks, each mapped to one SM."></figure>
+<p><code>B</code> also fits comfortably in the H100’s 50 MB L2. To measure HBM rather than cache, we flush L2 before every warmup and timed run.</p>
+<h2 id="s3">How HBM2E actually works</h2>
+<h3>How HBM connects to the H100</h3>
+<p>A DRAM bus can get bandwidth from fast pins or from many pins. HBM leans on many. The memory stacks sit in the same package as the GPU die, connected by very short, dense wires through a silicon interposer.</p>
+<p>The H100 PCIe has five active HBM2E stacks, each with a 1024-bit interface, for a 5120-bit bus and about 2 TB/s.</p>
+ <figure class="article-figure"><img src="assets/visual3.png" alt="Top view of the GH100 die and its HBM stacks, marking the five active ones."></figure>
+<!-- <div class="figure-placeholder" id="visual3"><span class="figure-label">FIGURE 3</span><p>Top view of the GH100 die and its HBM stacks, marking the five active ones.</p></div> -->
+<h3>Inside a stack</h3>
+<p>Each stack is a pile of DRAM dies on top of a logic base die. Through-silicon vias (TSVs) are vertical wires that carry signals through the dies.</p>
+ <figure class="article-figure"><img src="assets/visual4.png" alt="Side view of DRAM dies, TSVs, base die, interposer and GPU die."></figure>
+<!-- <div class="figure-placeholder" id="visual4"><span class="figure-label">FIGURE 4</span><p>Side view of DRAM dies, TSVs, base die, interposer and GPU die.</p></div> -->
+<p>Logically, a stack is divided like this:</p>
+<pre><code>Stack
+└── 8 channels (128-bit each)
+    └── 2 pseudo-channels (64-bit each)
+        └── bank groups
+            └── banks
+                └── rows × columns of cells
+</code></pre>
+<p>The channels are spread across the DRAM dies. Channels transfer data independently, while the two pseudo-channels in a channel have separate data wires but share command and address wiring. Across five stacks, that’s 80 pseudo-channels.</p>
+<p>A bank is a two-dimensional array. A row address picks a horizontal line of cells, and a column address picks a chunk within it. Each cell is one transistor and one capacitor (1T1C): the capacitor holds the bit as charge, and the transistor connects it to a wire called the bitline. The row buffer is the set of sense amplifiers at the end of those bitlines. A row is typically about 1 KB per pseudo-channel.</p>
+<figure class="article-figure"><img src="assets/hbm.png" alt="Organization of an HBM Die."></figure>
+<figure class="article-figure"><img src="assets/visual5.png" alt="One bank, with a 1T1C cell zoomed in, sense amplifiers and column select."></figure>
+<!-- <div class="figure-placeholder" id="visual5"><span class="figure-label">FIGURE 5</span><p>One bank, with a 1T1C cell zoomed in, sense amplifiers and column select.</p></div> -->
+<h2 id="s4">How a read happens</h2>
+<p>The smallest unit we can read is one burst: four transfers on a 64-bit pseudo-channel, or 32 bytes. Getting it takes up to three commands:</p>
+<ol>
+<li><code>ACT</code> (activate) opens a row. Each capacitor shares its tiny charge with a bitline, and a sense amplifier detects the small voltage change.</li>
+<li><code>RD</code> (read) selects a column in the row buffer and bursts out 32 bytes.</li>
+<li><code>PRE</code> (precharge) closes the row and resets the bitlines for the next <code>ACT</code>.</li>
+</ol>
+<p>Why do we need all this? Sharing charge destroys the value in the capacitor, so the sense amplifiers have to write it back while the row is open. Only then can the row be closed. Each set of sense amplifiers holds one row at a time, so reading a different row means <code>PRE</code> followed by <code>ACT</code>. Once a row is open, further reads to it skip that cost.</p>
+ <figure class="article-figure"><img src="assets/visual6.png" alt="Timing diagram of a row hit against a row conflict."></figure>
+<!-- <div class="figure-placeholder" id="visual6"><span class="figure-label">FIGURE 6</span><p>Timing diagram of a row hit against a row conflict.</p></div> -->
+<h2 id="s5">Where bandwidth gets lost</h2>
+<p>Each pseudo-channel moves about 25 GB/s at peak, or one 32-byte burst every 1.25 ns. To reach 2 TB/s, all 80 have to do that continuously. Every problem below leaves a gap on a data bus. The timing values are representative, not GH100 specifications.</p>
+<h3>1. Overfetch: moving bytes you didn’t ask for</h3>
+<p>DRAM deals only in 32-byte bursts. If you need 4 bytes, you pay for 32, and 87.5% of the transfer is wasted.</p>
+<p>Alignment matters too. A 128-byte read starting on a 32-byte boundary touches four sectors. Shift it by 16 bytes and it touches five. A neighbouring request may use the leftovers, but only if they’re still cached.</p>
+<h3>2. Channel aliasing: 80 lanes, unevenly used</h3>
+<p>If requests crowd onto a few pseudo-channels, those form queues while others sit idle.</p>
+<p>Strides are the classic cause. Our rows of <code>B</code> are 2 KiB apart, so reads at the same position in different rows share their low address bits. A naive mapping built on those bits could send them to the same few places. XOR hashing mixes in higher bits to break up such patterns.</p>
+<h3>3. Row buffer conflicts: paying to switch rows</h3>
+<p>A 1 KB DRAM row holds 32 bursts. Read all of them and you split the cost of one <code>ACT</code> and <code>PRE</code> across 40 ns of data. Read only 128 bytes and you get just 5 ns of data for the same cost.</p>
+<p>In the extreme case, a single bank opening a new row for every 32 bytes, with a row cycle of about 47 ns, delivers under 1 GB/s. Banks working in parallel can hide much of this, provided requests are spread across them.</p>
+ <figure class="article-figure"><img src="assets/visual7.png" alt="Four bursts from one open row against four bursts from four different rows."></figure>
+<!-- <div class="figure-placeholder" id="visual7"><span class="figure-label">FIGURE 7</span><p>Four bursts from one open row against four bursts from four different rows.</p></div> -->
+<h3>4. Bank groups: <code>tCCD_S</code> and <code>tCCD_L</code></h3>
+<p>Switching between bank groups allows a new burst every <code>tCCD_S</code>, which keeps the bus full. Staying in one group forces the longer <code>tCCD_L</code>. If that’s twice as long, a stream stuck in one group gets half the bandwidth, even when every access is a row hit.</p>
+ <figure class="article-figure"><img src="assets/visual8.png" alt="Bus timeline, alternating groups against a single group."></figure>
+<!-- <div class="figure-placeholder" id="visual8"><span class="figure-label">FIGURE 8</span><p>Bus timeline, alternating groups against a single group.</p></div> -->
+<h3>5. Activation limits: <code>tRRD</code> and <code>tFAW</code></h3>
+<p>You can’t hide row misses by opening unlimited banks. <code>tRRD</code> sets the minimum gap between activations, and <code>tFAW</code> allows at most four within a time window. With an illustrative <code>tFAW</code> of 20 ns, a pseudo-channel averages at most one <code>ACT</code> every 5 ns. In that time the bus can move 128 bytes. Get less than that from each activation and <code>ACT</code> becomes the bottleneck.</p>
+<h3>6. Refresh: the unavoidable interruption</h3>
+<p>Capacitors leak, so they must be refreshed. Refresh commands come roughly every 3.9 µs, and more often when hot. An all-bank refresh can block a pseudo-channel for around 300 ns, so our kernel may hit two or three. Per-bank refresh spreads out the cost by letting other banks keep working. Software doesn’t control either.</p>
+<h2 id="s6">How the GPU fights back, and where you can do better</h2>
+<p>These goals pull against each other: you want to stay in an open row, but also spread work across bank groups and channels. NVIDIA’s answer is a hardware hash that decides which channel, bank and row each address lands in. You get good spreading for free, but one fixed function can’t be optimal for every shape and access order. That gap is where the performance alpha is: fit your data layout and access order to the hardware.</p>
+<p>Take a toy GPU with 8 channels and 128-byte chunks. The simplest mapping deals chunks out in turn. A 1024-byte array is eight chunks, one per channel, which is perfect. But read eight chunks spaced 1024 bytes apart and they all land on channel 0.</p>
+<p>So the hardware gets smarter and XORs in higher address bits:</p>
+<pre><code>low     = (address / 128)  % 8
+high    = (address / 1024) % 8
+channel = low XOR high
+</code></pre>
+<p>Now the 1024-byte stride hits all eight channels. But with a stride of 1152 bytes, <code>low</code> and <code>high</code> count up together and cancel:</p>
+<pre><code>stride 1152:  0  0  0  0  0  0  0  0
+</code></pre>
+<p>We’re back to one eighth of peak. Now suppose we control the layout, and pad each row by just 128 bytes, for a stride of 1280:</p>
+<pre><code>stride 1280:  0  3  6  5  5  4  3  6
+</code></pre>
+<p>The busiest channel now serves two chunks instead of eight. That is four times the throughput in our toy model, without changing the hardware or the math. It still isn’t the ideal of one chunk per channel.</p>
+<!--  <figure class="article-figure"><img src="assets/visual9.png" alt="..."></figure> -->
+<!-- <div class="figure-placeholder" id="visual9"><span class="figure-label">FIGURE 9</span><p>Channel histograms for the 1152-byte and 1280-byte strides.</p></div> -->
+<p>You have two levers. You can change where data sits (padding, alignment, tiling) or when you ask for it (which CTA reads which chunk, and in what order). The catch on real hardware is that NVIDIA doesn’t publish the GH100 hash, so you can’t calculate the best choice as we did here. You have to make an informed guess and measure it.</p>
+<h2 id="s7">Diving into the Kernel: Getting the standard things right</h2>
+<h3>Tiling</h3>
+<p>Each CTA computes a <code>16 × 64</code> tile of <code>C</code>. It needs all of <code>A</code> and 64 rows of the transposed <code>B</code>, and both fit in shared memory:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Buffer</th>
+<th>Shape, with padding</th>
+<th>Size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>A</code></td>
+<td>16 × 1032</td>
+<td>32.25 KiB</td>
+</tr>
+<tr>
+<td><code>B</code></td>
+<td>64 × 1032</td>
+<td>129 KiB</td>
+</tr>
+<tr>
+<td>Total</td>
+<td></td>
+<td>161.25 KiB</td>
+</tr>
+</tbody>
+</table></div>
+<p>With the whole K dimension resident, each CTA loads its inputs once and accumulates straight through, with no partial results to combine across CTAs.</p>
+ <figure class="article-figure"><img src="assets/visual10.png" alt="One CTA’s inputs and output tile."></figure>
+<!-- <div class="figure-placeholder" id="visual10"><span class="figure-label">FIGURE 10</span><p>One CTA’s inputs and output tile.</p></div> -->
+<h3>Overlapping loads and compute</h3>
+<p>Waiting for 160 KiB to arrive before doing any math would waste time, so we split K into eight chunks of 128. While the CTA computes on one chunk, <code>cp.async</code> copies the next from global to shared memory.</p>
+<pre><code>issue chunk 0
+for each step:
+    issue the next chunk, if any
+    wait for the current chunk
+    compute on the current chunk
+</code></pre>
+<p>All 32 warps issue copies, 16 bytes per thread. One <code>B</code> chunk is 64 rows × 256 bytes, or exactly 1024 threads × 16 bytes.</p>
+ <figure class="article-figure"><img src="assets/visual11.png" alt="Pipeline timeline, with copies and compute overlapping."></figure>
+<!-- <div class="figure-placeholder" id="visual11"><span class="figure-label">FIGURE 11</span><p>Pipeline timeline, with copies and compute overlapping.</p></div> -->
+<h3>Dividing the math</h3>
+<p>Only warps 0–3 compute. Each owns a <code>16 × 16</code> slice of the output tile, using <code>mma.sync.m16n8k16</code> with FP32 accumulation. With compute needing so little time, four warps are a reasonable fit. They also double-buffer the fragments: while one set goes through <code>mma</code>, the code has already issued <code>ldmatrix</code> for the next.</p>
+<h3>Avoiding shared memory bank conflicts</h3>
+<p>HBM isn’t the only memory with banks. Shared memory has 32, each 4 bytes wide.</p>
+<p>Without padding, each row is 2048 bytes, so the eight rows read by <code>ldmatrix</code> start in the same bank and collide. Adding eight FP16 values makes the stride 2064 bytes. Each row now shifts by four banks, and the eight 16-byte reads cover all 32 exactly once. The padding also keeps every row 16-byte aligned for <code>cp.async</code>.</p>
+ <figure class="article-figure"><img src="assets/visual12.png" alt="Bank map with and without padding."></figure>
+<!-- <div class="figure-placeholder" id="visual12"><span class="figure-label">FIGURE 12</span><p>Bank map with and without padding.</p></div> -->
+<details class="full-source"><summary>View the kernel source</summary>
+<div class="code-container"><div class="code-header"><span>C++ · CUDA</span><button onclick="copyCode(this)">Copy</button></div>
+<pre><code class="language-cpp">#include &lt;cuda_runtime.h&gt;
+#include &lt;cuda_fp16.h&gt;
+#include &lt;stdint.h&gt;
+
+// Problem dimensions: [M, K] @ [K, N_TOTAL]
+constexpr int M = 16;
+constexpr int K = 1024;
+constexpr int K_PAD = K + 8;             // +16 bytes/row: preserves 16B align, conflict-free ldmatrix
+constexpr int N_TOTAL = 7296;
+constexpr int N_TILE = 64;               // 7296 / 64 = 114 CTAs (exact 1-wave fit on H100 PCIe)
+constexpr int NUM_BLOCKS = N_TOTAL / N_TILE;
+
+// 8-chunk software pipeline along K
+constexpr int NUM_CHUNKS = 8;
+constexpr int K_CHUNK = K / NUM_CHUNKS;  // 128 halfs per chunk
+constexpr int K_VEC = K / 8;             // 128 uint4s per row
+constexpr int K_PAD_VEC = K_PAD / 8;     // 129 uint4s per row
+constexpr int K_CHUNK_VEC = K_CHUNK / 8; // 16 uint4s per row per chunk
+
+constexpr int A_BYTES = M * K_PAD * sizeof(half);
+constexpr int B_BYTES = N_TILE * K_PAD * sizeof(half);
+constexpr int SMEM_BYTES = A_BYTES + B_BYTES; // 161.25 KB
+
+__device__ __forceinline__ uint64_t globaltimer_ns() {
+    uint64_t t;
+    asm volatile("mov.u64 %0, %globaltimer;" : "=l"(t));
+    return t;
+}
+
+__device__ __forceinline__ void cp_async_16B_L2_128B(void* smem_dst, const void* gmem_src) {
+    uint32_t smem_addr = static_cast&lt;uint32_t&gt;(__cvta_generic_to_shared(smem_dst));
+    asm volatile(
+        "cp.async.cg.shared.global.L2::128B [%0], [%1], 16;\n"
+        :: "r"(smem_addr), "l"(gmem_src)
+        : "memory"
+    );
+}
+
+__device__ __forceinline__ void cp_async_commit() {
+    asm volatile("cp.async.commit_group;\n" ::: "memory");
+}
+
+template &lt;int N&gt;
+__device__ __forceinline__ void cp_async_wait() {
+    asm volatile("cp.async.wait_group %0;\n" :: "n"(N) : "memory");
+}
+
+__device__ __forceinline__ void mma_m16n8k16(
+    float d[4], const uint32_t a[4], const uint32_t b[2], const float c[4]) {
+    asm volatile(
+        "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 "
+        "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n"
+        : "=f"(d[0]), "=f"(d[1]), "=f"(d[2]), "=f"(d[3])
+        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]),
+          "r"(b[0]), "r"(b[1]),
+          "f"(c[0]), "f"(c[1]), "f"(c[2]), "f"(c[3])
+    );
+}
+
+__device__ __forceinline__ void ldmatrix_x4(uint32_t r[4], const void* smem_ptr) {
+    uint32_t addr = static_cast&lt;uint32_t&gt;(__cvta_generic_to_shared(smem_ptr));
+    asm volatile(
+        "ldmatrix.sync.aligned.x4.m8n8.shared.b16 {%0, %1, %2, %3}, [%4];\n"
+        : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3])
+        : "r"(addr)
+    );
+}
+
+__device__ __forceinline__ void load_fragments_ldmatrix(
+    const half* __restrict__ sA,
+    const half* __restrict__ sB,
+    int k,
+    int lane_id,
+    int n_warp_base,
+    uint32_t a_frag[4],
+    uint32_t b_frag[4]
+) {
+    int m_id = lane_id / 8;
+    int r_in_m = lane_id % 8;
+
+    int a_row = (m_id &amp; 1) * 8 + r_in_m;
+    int a_col = k + ((m_id &gt;&gt; 1) * 8);
+    ldmatrix_x4(a_frag, &amp;sA[a_row * K_PAD + a_col]);
+
+    int b_row = n_warp_base + ((m_id &gt;&gt; 1) * 8) + r_in_m;
+    int b_col = k + (m_id &amp; 1) * 8;
+    ldmatrix_x4(b_frag, &amp;sB[b_row * K_PAD + b_col]);
+}
+
+__device__ __forceinline__ void issue_chunk_cp_async_row_xor_7(
+    int chunk,
+    int tid,
+    const uint4* __restrict__ A_vec,
+    const uint4* __restrict__ B_vec,
+    uint4* __restrict__ sA_vec,
+    uint4* __restrict__ sB_vec
+) {
+    const int k_base_vec = chunk * K_CHUNK_VEC;
+
+    // A: kept linear (broadcast across CTAs)
+    constexpr int A_CHUNK_TOTAL_VEC = M * K_CHUNK_VEC; // 256
+    if (tid &lt; A_CHUNK_TOTAL_VEC) {
+        int r = tid / K_CHUNK_VEC;
+        int c = tid % K_CHUNK_VEC;
+        cp_async_16B_L2_128B(&amp;sA_vec[r * K_PAD_VEC + (k_base_vec + c)],
+                             &amp;A_vec[r * K_VEC + (k_base_vec + c)]);
+    }
+
+    // B: per-CTA row_xor_7 swizzle (preserves adjacent col=0/1 256B row locality)
+    int logical_line = tid &gt;&gt; 3; // 0..127
+    int lane_in_line = tid &amp; 7;  // 0..7 (stays coalesced)
+    int phys_line = logical_line ^ ((blockIdx.x &amp; 7) &lt;&lt; 1);
+
+    int r_b = phys_line &gt;&gt; 1;
+    int c_b = ((phys_line &amp; 1) &lt;&lt; 3) | lane_in_line;
+
+    cp_async_16B_L2_128B(&amp;sB_vec[r_b * K_PAD_VEC + (k_base_vec + c_b)],
+                         &amp;B_vec[r_b * K_VEC + (k_base_vec + c_b)]);
+    cp_async_commit();
+}
+
+__global__ void __launch_bounds__(1024) matmul_v14_row_xor_7(
+    const half* __restrict__ A,
+    const half* __restrict__ B_T,
+    float* __restrict__ C,
+    uint64_t* __restrict__ t_start,
+    uint64_t* __restrict__ t_end
+) {
+    extern __shared__ uint8_t smem_raw[];
+    half* sA = reinterpret_cast&lt;half*&gt;(smem_raw);
+    half* sB = reinterpret_cast&lt;half*&gt;(smem_raw + A_BYTES);
+
+    const int tid = threadIdx.x;
+    const int warp_id = tid / 32;
+    const int lane_id = tid % 32;
+    const int n_block_offset = blockIdx.x * N_TILE;
+
+    if (tid == 0) t_start[blockIdx.x] = globaltimer_ns();
+
+    const uint4* A_vec = reinterpret_cast&lt;const uint4*&gt;(A);
+    const uint4* B_vec = reinterpret_cast&lt;const uint4*&gt;(B_T + n_block_offset * K);
+    uint4* sA_vec = reinterpret_cast&lt;uint4*&gt;(sA);
+    uint4* sB_vec = reinterpret_cast&lt;uint4*&gt;(sB);
+
+    float c0[4] = {0.f, 0.f, 0.f, 0.f};
+    float c1[4] = {0.f, 0.f, 0.f, 0.f};
+
+    // Per-CTA chunk staggering: spread A and B across all 8 K-positions on cycle 0
+    const int chunk0 = blockIdx.x &amp; (NUM_CHUNKS - 1);
+    issue_chunk_cp_async_row_xor_7(chunk0, tid, A_vec, B_vec, sA_vec, sB_vec);
+
+    #pragma unroll
+    for (int step = 0; step &lt; NUM_CHUNKS; ++step) {
+        const int chunk = (step + blockIdx.x) &amp; (NUM_CHUNKS - 1);
+
+        if (step + 1 &lt; NUM_CHUNKS) {
+            const int next_chunk = (step + 1 + blockIdx.x) &amp; (NUM_CHUNKS - 1);
+            issue_chunk_cp_async_row_xor_7(next_chunk, tid, A_vec, B_vec, sA_vec, sB_vec);
+            cp_async_wait&lt;1&gt;();
+        } else {
+            cp_async_wait&lt;0&gt;();
+        }
+        __syncthreads();
+
+        if (warp_id &lt; 4) {
+            const int n_warp_base = warp_id * 16;
+            const int k_base = chunk * K_CHUNK;
+
+            uint32_t a_frag[2][4];
+            uint32_t b_frag[2][4];
+
+            load_fragments_ldmatrix(sA, sB, k_base, lane_id, n_warp_base, a_frag[0], b_frag[0]);
+
+            #pragma unroll
+            for (int kk = 0; kk &lt; K_CHUNK - 16; kk += 16) {
+                int cur = (kk / 16) &amp; 1;
+                int nxt = cur ^ 1;
+
+                load_fragments_ldmatrix(
+                    sA, sB, k_base + kk + 16, lane_id, n_warp_base, a_frag[nxt], b_frag[nxt]);
+
+                mma_m16n8k16(c0, a_frag[cur], &amp;b_frag[cur][0], c0);
+                mma_m16n8k16(c1, a_frag[cur], &amp;b_frag[cur][2], c1);
+            }
+
+            constexpr int last_buf = ((K_CHUNK / 16) - 1) &amp; 1;
+            mma_m16n8k16(c0, a_frag[last_buf], &amp;b_frag[last_buf][0], c0);
+            mma_m16n8k16(c1, a_frag[last_buf], &amp;b_frag[last_buf][2], c1);
+        }
+    }
+
+    if (warp_id &lt; 4) {
+        const int n_warp_base = warp_id * 16;
+        const int group_id = lane_id / 4;
+        const int tid_in_group = lane_id % 4;
+        int r0 = group_id;
+        int r1 = group_id + 8;
+        int col0 = n_block_offset + n_warp_base + tid_in_group * 2;
+        int col1 = col0 + 8;
+
+        C[r0 * N_TOTAL + col0]     = c0[0];
+        C[r0 * N_TOTAL + col0 + 1] = c0[1];
+        C[r1 * N_TOTAL + col0]     = c0[2];
+        C[r1 * N_TOTAL + col0 + 1] = c0[3];
+
+        C[r0 * N_TOTAL + col1]     = c1[0];
+        C[r0 * N_TOTAL + col1 + 1] = c1[1];
+        C[r1 * N_TOTAL + col1]     = c1[2];
+        C[r1 * N_TOTAL + col1 + 1] = c1[3];
+    }
+
+    __syncthreads();
+    if (tid == 0) t_end[blockIdx.x] = globaltimer_ns();
+}
+</code></pre></div></details>
+<h2 id="s8">Placement, order and what I couldn’t see</h2>
+<p>Placing tensors to suit the hardware means knowing where each address physically lands: stack, pseudo-channel, bank, row and column. CUDA only hands us a virtual address. The driver maps that to physical memory, and GH100’s unpublished hash maps it to DRAM.</p>
+<p>So a next step is to recover that map, from a <code>cudaMalloc</code> pointer to DRAM coordinates. Timing pairs of reads could reveal which addresses conflict. With the map in hand, we could choose padding and tile placement deliberately instead of guessing.</p>
+<p>The lever I did have was order. Each CTA reads its block of <code>B</code> in eight chunks, and I changed that order in two ways:</p>
+<ul>
+<li>Chunk staggering changes which addresses are in flight. Neighbouring CTAs start at different positions along K.</li>
+<li>Row XOR changes which warp asks for which row. A CTA fetches the same bytes per chunk, but its threads request them in a different arrangement, keeping each 256-byte row segment together.</li>
+</ul>
+<p>The warp schedule gives only a rough issue order. The L2 and memory controllers can reorder requests before they reach a bank, so the order in my code isn’t necessarily the order DRAM sees.</p>
+<p>The ideal would be an oracle: given an address map and a model of the hardware’s timing, find the best request order. <code>ncu</code> would help test such a model, but I doubt its counters alone would reveal the map.</p>
+<p>My heuristic is far from that oracle, but it was a useful proof of concept. Together with an L2 cache hint, it took about 0.2 µs off the in-kernel time compared with linear order, with the same math and tensor layout.</p>
+ <figure class="article-figure"><img src="assets/visual13.png" alt="Issue order (we control), address map (hidden) and service order (hardware decides)."></figure>
+<!-- <div class="figure-placeholder" id="visual13"><span class="figure-label">FIGURE 13</span><p>Issue order (we control), address map (hidden) and service order (hardware decides).</p></div> -->
+<h2 id="s9">Results</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Kernel</th>
+<th><code>nsys</code> wall time (cold L2)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>cuBLASLt, best heuristic in our sweep</td>
+<td>11.104 µs</td>
+</tr>
+<tr>
+<td>Custom kernel, reordered HBM reads</td>
+<td>10.5 µs</td>
+</tr>
+</tbody>
+</table></div>
+<p>That’s about 0.6 µs saved, or 5.4% less time. Of our 10.5 µs, about 9.2 µs is spent between the first CTA starting and the last one finishing. The rest is kernel startup and drain.</p>
+<!--  <figure class="article-figure"><img src="assets/visual14.png" alt="..."></figure> -->
+<!-- <div class="figure-placeholder" id="visual14"><span class="figure-label">FIGURE 14</span><p>Stacked bars of wall time, split between kernel and overhead.</p></div> -->
+<blockquote>
+<p><strong>Sidebar: cuBLAS vs cuBLASLt.</strong> cuBLAS offers familiar BLAS-style calls such as <code>gemm</code> and largely picks the implementation for you. cuBLASLt is the more flexible matmul API: you describe layouts, data types and epilogues, and can choose among candidate algorithms.</p>
+</blockquote>
+<h2 id="s10">What I’d take away</h2>
+<p>Access order is a lever. A hardware hash must serve many workloads, while your kernel only has to serve one. We didn’t know the GH100 address map and had no hardware counters, but careful changes and timing still found a gain.</p>
+<p>The next step is to replace guesswork with a map: find where addresses land in HBM, model how requests are served and search for a better order. If you happen to have some H100 minutes with <code>ncu</code> access that I could rent, I would be appreciative!</p>
+<p>There’s still room between here and peak, and in the next post I hope to push this approach further.</p>
+<p>As always, feel free to reach out. I love talking about this stuff: find me at szorcic@uwaterloo.ca or on <a href="https://www.linkedin.com/in/stefan-zorcic-64696b324/">LinkedIn</a>.</p>
+</article>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-c.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-cpp.min.js"></script>
+<script>function copyCode(b){navigator.clipboard.writeText(b.closest('.code-container').querySelector('code').textContent).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)})}</script>
+</body>
+</html>
