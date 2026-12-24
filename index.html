@@ -440,7 +440,7 @@ __global__ void __launch_bounds__(1024) matmul_v14_row_xor_7(
 <blockquote>
 <p><strong>Sidebar: cuBLAS vs cuBLASLt.</strong> cuBLAS offers familiar BLAS-style calls such as <code>gemm</code> and largely picks the implementation for you. cuBLASLt is the more flexible matmul API: you describe layouts, data types and epilogues, and can choose among candidate algorithms.</p>
 </blockquote>
-<h2 id="s10">What I’d take away</h2>
+<h2 id="s10">For the next blog ;)</h2>
 <p>Access order is a lever. A hardware hash must serve many workloads, while your kernel only has to serve one. We didn’t know the GH100 address map and had no hardware counters, but careful changes and timing still found a gain.</p>
 <p>The next step is to replace guesswork with a map: find where addresses land in HBM, model how requests are served and search for a better order. If you happen to have some H100 minutes with <code>ncu</code> access that I could rent, I would be appreciative!</p>
 <p>There’s still room between here and peak, and in the next post I hope to push this approach further.</p>
