@@ -35,7 +35,7 @@ blockquote{margin:28px 0;padding:4px 20px;border-left:3px solid var(--accent);co
 <nav class="toc" aria-label="Table of contents"><strong>On this page</strong><a href="#s1">Picking a problem where memory is everything</a><a href="#s2">It fits the chip exactly</a><a href="#s3">How HBM2E actually works</a><a href="#s4">How a read happens</a><a href="#s5">Where bandwidth gets lost</a><a href="#s6">How the GPU fights back, and where you can do better</a><a href="#s7">Diving into the Kernel</a><a href="#s8">Placement, order and what I couldn’t see</a><a href="#s9">Results</a><a href="#s10">What I’d take away</a></nav>
 <article>
 <header class="hero"><div class="eyebrow">Kernel optimization · H100 PCIe</div>
-<h1>Beating cuBLASLt on H100: Why Continuous HBM Reads Are Actually Slow</h1>
+<h1>Beating cuBLASLt on H100: Why Contiguous HBM Reads Are Actually Slow</h1>
 <p class="dek">What it takes to feed a memory-bound matmul, from HBM2E cells to warp load order.</p>
 <p><strong>TL;DR:</strong> In a memory-bound matmul, speed comes from how you feed the GPU. By understanding how HBM serves requests (pseudo-channels, banks, row buffers and address hashing), and using that to choose a load order alongside solid tiling and pipelining, our CUDA kernel beat cuBLASLt by 5.4% (10.5 µs vs 11.1 µs, cold L2) on an H100 PCIe, without hardware counters.</p>
 <div class="meta"><span class="pill">CUDA</span><span class="pill">H100</span><span class="pill">Performance</span><span>Stefan Zorcic</span></div></header>
@@ -97,7 +97,7 @@ $$\begin{aligned}
  <figure class="article-figure"><img src="assets/visual6.png" alt="Timing diagram of a row hit against a row conflict."></figure>
 <!-- <div class="figure-placeholder" id="visual6"><span class="figure-label">FIGURE 6</span><p>Timing diagram of a row hit against a row conflict.</p></div> -->
 <h2 id="s5">Where bandwidth gets lost</h2>
-<p>Each pseudo-channel moves about 25 GB/s at peak, or one 32-byte burst every 1.25 ns. To reach 2 TB/s, all 80 have to do that continuously. Every problem below leaves a gap on a data bus. The timing values are representative, not GH100 specifications.</p>
+<p>Each pseudo-channel moves about 25 GB/s at peak, or one 32-byte burst every 1.25 ns. To reach 2 TB/s, all 80 have to do that Contiguously. Every problem below leaves a gap on a data bus. The timing values are representative, not GH100 specifications.</p>
 <h3>1. Overfetch: moving bytes you didn’t ask for</h3>
 <p>DRAM deals only in 32-byte bursts. If you need 4 bytes, you pay for 32, and 87.5% of the transfer is wasted.</p>
 <p>Alignment matters too. A 128-byte read starting on a 32-byte boundary touches four sectors. Shift it by 16 bytes and it touches five. A neighbouring request may use the leftovers, but only if they’re still cached.</p>
